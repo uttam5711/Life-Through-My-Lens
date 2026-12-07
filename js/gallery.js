@@ -1066,22 +1066,40 @@ const KNOWN_COORDINATES = {
 export function parseCoordinates(locStr) {
   if (!locStr) return null;
   const str = String(locStr).trim();
+  const validPair = (lat, lng) => Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
 
   // 1. Direct "lat, lng" e.g. "23.04390849092569, 72.51680471500633" or "23.0439,72.5168"
   const plainMatch = str.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
   if (plainMatch) {
     const lat = parseFloat(plainMatch[1]);
     const lng = parseFloat(plainMatch[2]);
-    if (!isNaN(lat) && !isNaN(lng)) return [lat, lng];
+    return validPair(lat, lng) ? [lat, lng] : null;
   }
 
   // 2. Google Maps URL or query string containing @lat,lng or ?q=lat,lng
-  const urlMatch = str.match(/[@?&](?:q=|ll=)?(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  let url;
+  try {
+    url = new URL(str);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || !/^(?:www\.|maps\.)?google\.com$/.test(url.hostname)) return null;
+
+  const urlMatch = url.pathname.match(/!3d(-?[\d.]+)!4d(-?[\d.]+)/);
   if (urlMatch) {
     const lat = parseFloat(urlMatch[1]);
     const lng = parseFloat(urlMatch[2]);
-    if (!isNaN(lat) && !isNaN(lng)) return [lat, lng];
+    return validPair(lat, lng) ? [lat, lng] : null;
   }
+  for (const key of ['query', 'q', 'll']) {
+    const value = url.searchParams.get(key);
+    if (value && /^[\d.,\s-]+$/.test(value)) {
+      const pair = parseCoordinates(value);
+      if (pair) return pair;
+    }
+  }
+  const mapCenter = url.pathname.match(/@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/);
+  if (mapCenter) return parseCoordinates(`${mapCenter[1]},${mapCenter[2]}`);
 
   return null;
 }
@@ -1112,9 +1130,10 @@ export function getGoogleMapsUrl(locStr) {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(locStr)}`;
 }
 
-function resolvePhotoCoordinates(photo, index) {
-  if (photo.lat && photo.lng) {
-    return [Number(photo.lat), Number(photo.lng)];
+function resolvePhotoCoordinates(photo) {
+  if (photo.lat != null && photo.lng != null) {
+    const stored = parseCoordinates(`${photo.lat}, ${photo.lng}`);
+    if (stored) return stored;
   }
   const locStr = (photo.location || '').trim();
 
@@ -1124,18 +1143,8 @@ function resolvePhotoCoordinates(photo, index) {
     return parsed;
   }
 
-  const lower = locStr.toLowerCase();
-  for (const [key, coords] of Object.entries(KNOWN_COORDINATES)) {
-    if (lower.includes(key)) {
-      const angle = (index % 8) * (Math.PI / 4);
-      const jitter = 0.0035;
-      return [coords[0] + Math.sin(angle) * jitter, coords[1] + Math.cos(angle) * jitter];
-    }
-  }
-  // Fallback anchor: Gujarat region with clean distributed offset
-  const baseLat = 22.2587 + ((index % 5) - 2) * 0.28;
-  const baseLng = 71.1924 + ((index % 4) - 1.5) * 0.32;
-  return [baseLat, baseLng];
+  const city = locStr.split(',')[0].trim().toLowerCase();
+  return Object.hasOwn(KNOWN_COORDINATES, city) ? KNOWN_COORDINATES[city] : null;
 }
 
 
@@ -1225,7 +1234,89 @@ export function updateMapTileLayer() {
 }
 
 
-function renderMap() {
+let googleMapSetup;
+let googlePhotoMarkers = [];
+
+async function initGooglePhotoMap(key, mapId) {
+  await new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    window.initGalleryGoogleMaps = resolve;
+    window.gm_authFailure = reject;
+    const params = new URLSearchParams({ key, loading: 'async', callback: 'initGalleryGoogleMaps', v: 'weekly' });
+    script.src = `https://maps.googleapis.com/maps/api/js?${params}`;
+    script.onerror = reject;
+    document.head.appendChild(script);
+  });
+  const { Map, InfoWindow } = await google.maps.importLibrary('maps');
+  const { AdvancedMarkerElement } = await google.maps.importLibrary('marker');
+  const { LatLngBounds } = await google.maps.importLibrary('core');
+  const map = new Map(document.getElementById('leaflet-map'), {
+    center: { lat: 22.2587, lng: 71.1924 },
+    zoom: 7,
+    mapId
+  });
+  const popup = new InfoWindow();
+  const selector = document.querySelector('.map-layer-selector');
+  if (selector) selector.style.display = 'none';
+  return { map, popup, AdvancedMarkerElement, LatLngBounds };
+}
+
+function renderGooglePhotoMarkers({ map, popup, AdvancedMarkerElement, LatLngBounds }) {
+  popup.close();
+  googlePhotoMarkers.forEach(marker => { marker.map = null; });
+  googlePhotoMarkers = [];
+  const bounds = new LatLngBounds();
+  let firstPosition;
+  state.filteredPhotos.forEach((photo, index) => {
+    const coords = resolvePhotoCoordinates(photo);
+    if (!coords) return;
+    const position = { lat: coords[0], lng: coords[1] };
+    firstPosition ??= position;
+    bounds.extend(position);
+    const marker = new AdvancedMarkerElement({ map, position, title: photo.title || 'View photo', gmpClickable: true });
+    marker.addListener('click', () => {
+      const content = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = photo.title || 'Untitled photo';
+      const view = document.createElement('button');
+      view.type = 'button';
+      view.textContent = 'View photo';
+      view.onclick = () => window.openGalleryLightbox(index);
+      content.append(title, document.createElement('br'), view);
+      popup.setContent(content);
+      popup.open({ map, anchor: marker });
+    });
+    googlePhotoMarkers.push(marker);
+  });
+  const recenter = () => {
+    if (googlePhotoMarkers.length === 1) {
+      map.setCenter(firstPosition);
+      map.setZoom(15);
+    } else if (googlePhotoMarkers.length > 1) {
+      map.fitBounds(bounds, 48);
+    }
+  };
+  recenter();
+  if (mapRecenterBtn) mapRecenterBtn.onclick = recenter;
+  if (mapPhotoCount) mapPhotoCount.textContent = `${googlePhotoMarkers.length} Locations Mapped`;
+  if (mapOpenGmapsBtn) mapOpenGmapsBtn.href = getGoogleMapsUrl(firstPosition && `${firstPosition.lat},${firstPosition.lng}`);
+  emptyState.hidden = state.filteredPhotos.length > 0;
+}
+
+async function renderMap() {
+  const key = document.querySelector('meta[name="google-maps-api-key"]')?.content.trim();
+  const mapId = document.querySelector('meta[name="google-maps-map-id"]')?.content.trim();
+  if (key && mapId) {
+    googleMapSetup ??= initGooglePhotoMap(key, mapId).catch(error => {
+      console.warn('Google Maps could not load. Using the default map.', error);
+      return null;
+    });
+    const googleMap = await googleMapSetup;
+    if (googleMap) {
+      renderGooglePhotoMarkers(googleMap);
+      return;
+    }
+  }
   initMapIfNeeded();
   if (!leafletMapInstance) return;
 
@@ -1250,14 +1341,13 @@ function updateMapMarkers() {
   let mappedCount = 0;
 
   state.filteredPhotos.forEach((photo, index) => {
-    const coords = resolvePhotoCoordinates(photo, index);
+    const coords = resolvePhotoCoordinates(photo);
     if (!coords) return;
     mappedCount++;
     validBounds.push(coords);
 
     const thumbUrl = photo.thumbnail || photo.url;
     const title = escapeHtml(photo.title || 'Untitled Click');
-    const locationName = escapeHtml(photo.location || 'Gujarat, India');
     const dateFormatted = formatDate(photo.date);
     const category = escapeHtml(photo.category || 'Moments');
 
@@ -1288,7 +1378,7 @@ function updateMapMarkers() {
         <div class="map-popup-info">
           <h4 class="map-popup-title">${title}</h4>
           <div class="map-popup-meta">
-            <span>📍 ${escapeHtml(formatLocationDisplayName(photo.location || 'Gujarat, India'))}</span>
+            <span>📍 ${escapeHtml(formatLocationDisplayName(photo.location || coords.join(',')))}</span>
             <span>•</span>
             <span>${dateFormatted}</span>
           </div>
@@ -1297,7 +1387,7 @@ function updateMapMarkers() {
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>
               <span>View Photo</span>
             </button>
-            <a href="${getGoogleMapsUrl(photo.location || coords.join(','))}" target="_blank" rel="noopener noreferrer" class="map-popup-btn secondary" title="Open real location in Google Maps">
+            <a href="${getGoogleMapsUrl(coords.join(','))}" target="_blank" rel="noopener noreferrer" class="map-popup-btn secondary" title="Open real location in Google Maps">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
               <span>Google Maps ↗</span>
             </a>
@@ -1321,7 +1411,7 @@ function updateMapMarkers() {
 
   if (validBounds.length > 0) {
     const group = L.featureGroup(leafletMarkersLayer.getLayers());
-    leafletMapInstance.fitBounds(group.getBounds().pad(0.18), { animate: true });
+    leafletMapInstance.fitBounds(group.getBounds().pad(0.18), { animate: true, maxZoom: 15 });
   }
 }
 

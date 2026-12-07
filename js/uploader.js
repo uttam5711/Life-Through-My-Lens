@@ -16,7 +16,7 @@ import {
   getLocalPhotos,
   removeLocalPhoto,
   updatePhotoCard
-} from './gallery.js?v=20261029_fix_syntax';
+} from './gallery.js?v=20261207_google_maps';
 
 // ==========================================================
 // DOM ELEMENTS

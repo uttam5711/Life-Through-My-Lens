@@ -31,6 +31,8 @@
   </script>
 
   <meta name="theme-color" content="#0f172a">
+  <meta name="google-maps-api-key" content="">
+  <meta name="google-maps-map-id" content="">
   <link rel="stylesheet" href="css/styles.css?v=20261027_permanent_heic">
 
   <!-- Leaflet Map CSS & JS -->
@@ -750,7 +752,8 @@
                 </div>
                 <div class="form-group flex-1">
                   <label for="photo-location">Location / Place</label>
-                  <input type="text" id="photo-location" placeholder="e.g. Ahmedabad or GPS">
+                  <input type="text" id="photo-location" placeholder="e.g. Ahmedabad or 23.0439, 72.5168" aria-describedby="photo-location-hint">
+                  <small id="photo-location-hint">For an exact pin, copy latitude and longitude from <a href="https://www.google.com/maps" target="_blank" rel="noopener noreferrer">Google Maps</a> and paste them here.</small>
                 </div>
                 <div class="form-group flex-1">
                   <label for="photo-camera">Device / Camera</label>
@@ -1374,8 +1377,8 @@
   </script>
 
   <!-- Scripts: Local decoders guarantee permanent offline/firewall-safe HEIC support with CDN fallback -->
-  <script type="module" src="js/gallery.js?v=20261029_fix_syntax"></script>
-  <script type="module" src="js/uploader.js?v=20261207_queue"></script>
+  <script type="module" src="js/gallery.js?v=20261207_google_maps"></script>
+  <script type="module" src="js/uploader.js?v=20261207_google_maps"></script>
   <script type="module" src="js/cursor.js?v=20261029_fix_syntax"></script>
 </body>
 </html>
