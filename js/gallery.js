@@ -13,6 +13,7 @@ export const state = {
   sortBy: 'newest',
   currentLightboxIndex: 0,
   currentView: 'masonry', // 'masonry' | 'grid' | 'timeline' | 'map'
+  lastNonMapView: 'masonry',
   isSlideshowActive: false,
   slideshowTimer: null,
   slideshowVariant: 0,
@@ -58,6 +59,8 @@ const lbLocation = document.getElementById('lb-location');
 const lbLocationRow = document.getElementById('lb-location-row');
 const lbLocationLink = document.getElementById('lb-location-link');
 const mapOpenGmapsBtn = document.getElementById('map-open-gmaps-btn');
+const navGalleryBtn = document.getElementById('nav-gallery-btn');
+const navExploreBtn = document.getElementById('nav-explore-btn');
 const navMapBtn = document.getElementById('nav-map-btn');
 const lbCamera = document.getElementById('lb-camera');
 const lbCameraRow = document.getElementById('lb-camera-row');
@@ -293,7 +296,7 @@ function initPreloader() {
   const irisFlash = document.getElementById('iris-flash');
   if (!preloader) return;
 
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (window.matchMedia('(max-width: 640px), (prefers-reduced-motion: reduce)').matches) {
     preloader.classList.add('loaded');
     document.body.classList.add('site-loaded');
     return;
@@ -311,6 +314,8 @@ function initPreloader() {
   }, 90);
 
   function finishPreloader() {
+    clearTimeout(safetyTimeout);
+    window.removeEventListener('photosloaded', finishPreloader);
     clearInterval(interval);
     if (bar) bar.style.width = '100%';
     if (percentText) percentText.textContent = '100%';
@@ -328,10 +333,7 @@ function initPreloader() {
 
   // Safety timeout so site NEVER hangs
   const safetyTimeout = setTimeout(finishPreloader, 850);
-  window.addEventListener('photosloaded', () => {
-    clearTimeout(safetyTimeout);
-    finishPreloader();
-  }, { once: true });
+  window.addEventListener('photosloaded', finishPreloader, { once: true });
 }
 
 /* ==========================================================
@@ -1334,10 +1336,37 @@ export function scrollToMap() {
   });
 }
 
+export function scrollToGallery() {
+  const target = galleryContainer || document.getElementById('gallery-container') || document.querySelector('.gallery-section');
+  if (!target) return;
+  const headerOffset = 145;
+  const elementPosition = target.getBoundingClientRect().top;
+  const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
+  window.scrollTo({
+    top: Math.max(0, offsetPosition),
+    behavior: 'smooth'
+  });
+}
+
+export function scrollToExplore() {
+  const target = categoryPillsWrapper || document.getElementById('category-pills') || document.querySelector('.toolbar-section');
+  if (!target) return;
+  const headerOffset = 135;
+  const elementPosition = target.getBoundingClientRect().top;
+  const offsetPosition = elementPosition + window.pageYOffset - headerOffset;
+  window.scrollTo({
+    top: Math.max(0, offsetPosition),
+    behavior: 'smooth'
+  });
+}
+
 /**
  * Switch layout views
  */
 export function switchView(viewName) {
+  if (viewName !== 'map') {
+    state.lastNonMapView = viewName;
+  }
   state.currentView = viewName;
 
   [viewMasonryBtn, viewGridBtn, viewTimelineBtn, viewMapBtn].forEach(btn => {
@@ -1345,6 +1374,12 @@ export function switchView(viewName) {
   });
   if (navMapBtn) {
     navMapBtn.classList.toggle('active', viewName === 'map');
+  }
+  if (navGalleryBtn) {
+    navGalleryBtn.classList.toggle('active', viewName !== 'map');
+  }
+  if (navExploreBtn && viewName === 'map') {
+    navExploreBtn.classList.remove('active');
   }
 
   if (viewName === 'masonry') {
@@ -1763,6 +1798,9 @@ function setupEventListeners() {
   if (quickSearchTrigger && searchInput) {
     quickSearchTrigger.addEventListener('click', () => {
       soundFX.playClick();
+      if (state.currentView === 'map') {
+        switchView(state.lastNonMapView || 'masonry');
+      }
       searchInput.focus();
       searchInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
     });
@@ -1774,6 +1812,9 @@ function setupEventListeners() {
       e.preventDefault();
       if (searchInput) {
         soundFX.playClick();
+        if (state.currentView === 'map') {
+          switchView(state.lastNonMapView || 'masonry');
+        }
         searchInput.focus();
         searchInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
@@ -1843,12 +1884,94 @@ function setupEventListeners() {
     });
   }
 
+  // Navigation Header Gallery Button
+  if (navGalleryBtn) {
+    navGalleryBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      soundFX.playClick();
+      if (state.currentView === 'map' || state.currentView === 'timeline') {
+        switchView(state.lastNonMapView || 'masonry');
+      }
+      if (navGalleryBtn) navGalleryBtn.classList.add('active');
+      if (navExploreBtn) navExploreBtn.classList.remove('active');
+      if (navMapBtn) navMapBtn.classList.remove('active');
+      requestAnimationFrame(() => {
+        scrollToGallery();
+      });
+    });
+  }
+
+  // Navigation Header Explore Button
+  if (navExploreBtn) {
+    navExploreBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      soundFX.playClick();
+      if (state.currentView === 'map') {
+        switchView(state.lastNonMapView || 'masonry');
+      }
+      if (navExploreBtn) navExploreBtn.classList.add('active');
+      if (navGalleryBtn) navGalleryBtn.classList.remove('active');
+      if (navMapBtn) navMapBtn.classList.remove('active');
+      requestAnimationFrame(() => {
+        scrollToExplore();
+      });
+    });
+  }
+
   // Navigation Header Direct Map Button
   if (navMapBtn) {
     navMapBtn.addEventListener('click', (e) => {
       e.preventDefault();
       soundFX.playClick();
-      switchView('map');
+      if (state.currentView === 'map') {
+        // Toggle back to gallery
+        switchView(state.lastNonMapView || 'masonry');
+        requestAnimationFrame(() => {
+          scrollToGallery();
+        });
+      } else {
+        switchView('map');
+      }
+    });
+  }
+
+  // Universal handlers for anchor links targeting gallery or explore
+  document.querySelectorAll('a[href="#gallery-container"]').forEach(link => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      soundFX.playClick();
+      if (state.currentView === 'map' || state.currentView === 'timeline') {
+        switchView(state.lastNonMapView || 'masonry');
+      }
+      requestAnimationFrame(() => {
+        scrollToGallery();
+      });
+    });
+  });
+
+  document.querySelectorAll('a[href="#category-pills"]').forEach(link => {
+    link.addEventListener('click', (e) => {
+      e.preventDefault();
+      soundFX.playClick();
+      if (state.currentView === 'map') {
+        switchView(state.lastNonMapView || 'masonry');
+      }
+      requestAnimationFrame(() => {
+        scrollToExplore();
+      });
+    });
+  });
+
+  // Brand logo home link
+  const brandLink = document.querySelector('.brand-link');
+  if (brandLink) {
+    brandLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      soundFX.playClick();
+      if (state.currentView === 'map') {
+        switchView(state.lastNonMapView || 'masonry');
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   }
 

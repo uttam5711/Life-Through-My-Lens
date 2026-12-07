@@ -16,7 +16,7 @@ import {
   getLocalPhotos,
   removeLocalPhoto,
   updatePhotoCard
-} from './gallery.js?v=20261027_conflict_retry';
+} from './gallery.js?v=20261029_fix_syntax';
 
 // ==========================================================
 // DOM ELEMENTS
@@ -407,14 +407,14 @@ async function testGithubConnection() {
     }
 
     const repoData = await repoRes.json();
-    const canPush = repoData.permissions ? repoData.permissions.push : true;
+    const canPush = repoData.permissions?.push;
 
-    if (canPush) {
+    if (canPush !== false) {
       if (ghTokenTestResult) {
-        ghTokenTestResult.textContent = `✓ Connected as @${username} (write access verified)`;
+        ghTokenTestResult.textContent = `✓ Connected as @${username}`;
         ghTokenTestResult.style.color = '#10b981';
       }
-      showInlineFeedback(`✓ Connected as @${username}! Push permissions confirmed on ${owner}/${repo}.`, 'success');
+      showInlineFeedback(`Connected to ${owner}/${repo} as @${username}. Publishing requires Contents: Read and write on this repository.`, 'success');
       showToast(`Connected to GitHub as @${username}!`, 'success');
     } else {
       if (ghTokenTestResult) {
@@ -629,14 +629,14 @@ function setupUploaderEvents() {
   if (dropzone) {
     // Explicit click on dropzone triggers system file dialog
     dropzone.addEventListener('click', (e) => {
-      if (e.target.closest('#demo-batch-btn, #single-crop-btn, #remove-file-btn, button, a')) {
+      if (e.target === fileInput || e.target.closest('button, a')) {
         return;
       }
       if (fileInput) fileInput.click();
     });
 
     dropzone.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
+      if (e.target === dropzone && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
         if (fileInput) fileInput.click();
       }
@@ -787,10 +787,17 @@ function setupUploaderEvents() {
   if (uploadForm) {
     uploadForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (githubSubmitBtn?.disabled) return;
 
       if (batchQueue.length === 0 && !currentProcessedImage) {
         showInlineFeedback('Please select or drop at least one photo first!', 'error');
         showToast('Please select or drop a photo first!', 'error');
+        return;
+      }
+
+      if (!batchQueue.length && !photoTitleInput.value.trim()) {
+        showInlineFeedback('Please enter a title for this photo.', 'error');
+        photoTitleInput.focus();
         return;
       }
 
@@ -902,9 +909,14 @@ function isSupportedImageFile(file) {
 /**
  * Dynamically load modern heic-to WASM library (local bundle first, then CDN mirrors)
  */
+function getModernHeicDecoder() {
+  const decoder = window.HeicTo || window.heicTo;
+  return typeof decoder === 'function' ? decoder : decoder?.default;
+}
+
 function loadModernHeicLibrary() {
   return new Promise((resolve) => {
-    if (typeof window.HeicTo === 'function' || typeof window.heicTo === 'function') {
+    if (typeof getModernHeicDecoder() === 'function') {
       resolve(true);
       return;
     }
@@ -922,7 +934,7 @@ function loadModernHeicLibrary() {
       const script = document.createElement('script');
       script.src = cdnUrls[idx++];
       script.onload = () => {
-        if (typeof window.HeicTo === 'function' || typeof window.heicTo === 'function') {
+        if (typeof getModernHeicDecoder() === 'function') {
           resolve(true);
         } else {
           tryNext();
@@ -982,16 +994,17 @@ async function ensureJpegIfHeif(file) {
   showToast(`📱 Converting iPhone HEIC photo (${file.name})...`, 'info');
   showInlineFeedback(`📱 Converting iPhone HEIC photo (${file.name}) to high-res JPEG, please wait...`, 'info');
 
-  const cleanName = file.name.replace(/\.(heic|heif|hif|heics)$/i, '.jpg');
+  const cleanName = file.name.replace(/\.[^./]+$/, '') + '.jpg';
+  const nativeFile = file.slice(0, file.size, 'image/heic');
 
   // STRATEGY 1: Native browser decoding (Fastest, zero-dependency, works natively on macOS & iOS Safari and modern Chromium)
   if ('createImageBitmap' in window) {
     try {
       let bitmap;
       try {
-        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+        bitmap = await createImageBitmap(nativeFile, { imageOrientation: 'from-image' });
       } catch (optErr) {
-        bitmap = await createImageBitmap(file);
+        bitmap = await createImageBitmap(nativeFile);
       }
 
       if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
@@ -1016,13 +1029,18 @@ async function ensureJpegIfHeif(file) {
     }
   }
 
-  // STRATEGY 2: Modern HeicTo WebAssembly decoder (Specifically handles modern iPhone 12/13/14/15/16/17 profiles in Chrome/Edge/Firefox)
-  const getHeicToFn = () => window.HeicTo || window.heicTo || (window.HeicTo && window.HeicTo.default);
-  if (typeof getHeicToFn() !== 'function') {
+  // Safari can decode HEIC through an image element even if createImageBitmap fails.
+  const nativeJpeg = await decodeHeicWithImage(nativeFile);
+  if (nativeJpeg) {
+    return new File([nativeJpeg], cleanName, { type: 'image/jpeg', lastModified: file.lastModified });
+  }
+
+  // Modern HeicTo WebAssembly decoder for browsers without native support.
+  if (typeof getModernHeicDecoder() !== 'function') {
     await loadModernHeicLibrary();
   }
 
-  const activeHeicTo = getHeicToFn();
+  const activeHeicTo = getModernHeicDecoder();
   if (typeof activeHeicTo === 'function') {
     try {
       const convertedBlob = await activeHeicTo({
@@ -1079,40 +1097,33 @@ async function ensureJpegIfHeif(file) {
     }
   }
 
-  // STRATEGY 4: Native Image object with object URL (WebKit / Safari fallback)
+  throw new Error(`Could not decode iPhone HEIC photo (${file.name}). Try exporting it as JPEG from Photos.`);
+}
+
+async function decodeHeicWithImage(file) {
+  const objectUrl = URL.createObjectURL(file);
   try {
-    const objectUrl = URL.createObjectURL(file);
-    const convertedFromImg = await new Promise((res, rej) => {
+    return await new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
         try {
           const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth || img.width;
-          canvas.height = img.naturalHeight || img.height;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0);
-          URL.revokeObjectURL(objectUrl);
-          canvas.toBlob(b => b ? res(b) : rej(new Error('Canvas blob failed')), 'image/jpeg', 0.92);
-        } catch (e) {
-          URL.revokeObjectURL(objectUrl);
-          rej(e);
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          canvas.getContext('2d').drawImage(img, 0, 0);
+          canvas.toBlob(resolve, 'image/jpeg', 0.92);
+        } catch (error) {
+          reject(error);
         }
       };
-      img.onerror = (e) => {
-        URL.revokeObjectURL(objectUrl);
-        rej(e);
-      };
+      img.onerror = () => resolve(null);
       img.src = objectUrl;
     });
-    if (convertedFromImg && convertedFromImg.size > 0) {
-      showToast(`✨ iPhone HEIC photo converted to JPEG!`, 'success');
-      return new File([convertedFromImg], cleanName, { type: 'image/jpeg', lastModified: file.lastModified || Date.now() });
-    }
-  } catch (imgErr) {
-    // image fallback not supported
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
   }
-
-  throw new Error(`Could not decode iPhone HEIC photo (${file.name}). If your iPhone uses Apple ProRAW/HDR, you can also share as JPG or open in Safari for native instant decoding.`);
 }
 
 /**
@@ -1135,6 +1146,7 @@ function setDropzoneLoading(isLoading, title = 'Processing photo...', hint = 'Co
  * Handle chosen file(s) - switches between single and batch modes
  */
 async function handleFilesSelected(fileList) {
+  if (githubSubmitBtn?.disabled) return;
   const imageFiles = fileList.filter(f => isSupportedImageFile(f));
 
   if (imageFiles.length === 0) {
@@ -1313,6 +1325,7 @@ function renderBatchQueue() {
       </div>
 
       <div class="batch-fields-wrap">
+        <p class="batch-upload-state" role="status">${escapeHtml(item.uploadStatus || 'Ready to upload')}</p>
         <div class="batch-fields-row">
           <div class="form-group flex-2">
             <label>Title <span class="required">*</span></label>
@@ -1449,6 +1462,8 @@ function applyBatchGlobalSettings() {
  * Reset Dropzone back to empty initial state
  */
 function resetDropzone() {
+  const publishLabel = document.getElementById('github-submit-text');
+  if (publishLabel) publishLabel.textContent = 'Publish Photo to GitHub';
   currentProcessedImage = null;
   batchQueue = [];
   if (fileInput) fileInput.value = '';
@@ -1892,6 +1907,11 @@ function applyEditorChanges() {
       updateJsonSnippetPreview();
     } else if (editorTarget.type === 'batch') {
       const item = editorTarget.item;
+      if (item.uploadedTarget && item.base64 !== base64) {
+        item.filename = item.filename.replace(/\.jpg$/, `-${Date.now()}.jpg`);
+        item.uploadedTarget = undefined;
+        setBatchItemStatus(item, 'Ready to upload');
+      }
       item.blob = blob;
       item.base64 = base64;
       item.previewUrl = dataUrl;
@@ -2128,6 +2148,7 @@ async function saveMetadataToGitHub() {
   if (editMetaStatusMsg) editMetaStatusMsg.textContent = 'Saving changes to GitHub repository...';
   if (editSaveGhBtn) editSaveGhBtn.disabled = true;
 
+  try {
     // If photo was re-cropped or film filtered in studio, commit updated image file
     if (activePhotoBeingEdited.thumbnail && activePhotoBeingEdited.thumbnail.startsWith('data:image/')) {
       updated.thumbnail = activePhotoBeingEdited.thumbnail;
@@ -2221,6 +2242,15 @@ async function saveMetadataToGitHub() {
 // GITHUB DIRECT COMMIT FLOWS
 // ==========================================================
 
+async function fetchGitHubUpload(url, options, step) {
+  try {
+    return await fetch(url, options);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new Error(`GitHub did not return a response while ${step}. Check that api.github.com is reachable from this browser, then refresh the gallery before retrying.`, { cause: error });
+  }
+}
+
 /**
  * Safely commit changes to data/photos.json on GitHub with automatic 409 conflict resolution and retry
  */
@@ -2233,14 +2263,12 @@ async function syncPhotosJsonToGitHub(owner, repo, branch, token, transformCatal
       const timestamp = Date.now();
       const getUrl = `https://api.github.com/repos/${owner}/${repo}/contents/data/photos.json?ref=${encodeURIComponent(branch)}&_ts=${timestamp}_${attempt}`;
 
-      const getRes = await fetch(getUrl, {
+      const getRes = await fetchGitHubUpload(getUrl, {
         headers: {
           'Authorization': getAuthHeader(token),
-          'Accept': 'application/vnd.github.v3+json',
-          'Cache-Control': 'no-cache, no-store, max-age=0, must-revalidate',
-          'Pragma': 'no-cache'
+          'Accept': 'application/vnd.github.v3+json'
         }
-      });
+      }, 'reading the photo catalog');
 
       let currentJsonData = [];
       let fileSha = null;
@@ -2280,7 +2308,7 @@ async function syncPhotosJsonToGitHub(owner, repo, branch, token, transformCatal
 
       // 3. Put to GitHub Contents API
       const putUrl = `https://api.github.com/repos/${owner}/${repo}/contents/data/photos.json`;
-      const putRes = await fetch(putUrl, {
+      const putRes = await fetchGitHubUpload(putUrl, {
         method: 'PUT',
         headers: {
           'Authorization': getAuthHeader(token),
@@ -2288,7 +2316,7 @@ async function syncPhotosJsonToGitHub(owner, repo, branch, token, transformCatal
           'Accept': 'application/vnd.github.v3+json'
         },
         body: JSON.stringify(putPayload)
-      });
+      }, 'saving the photo catalog');
 
       if (putRes.ok) {
         return updatedCatalog;
@@ -2340,7 +2368,7 @@ async function performSingleGitHubUpload(owner, repo, branch, token) {
 
     // 1. Upload the image file to images/<filename>
     const imageApiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${imagePath}`;
-    const imageRes = await fetch(imageApiUrl, {
+    const imageRes = await fetchGitHubUpload(imageApiUrl, {
       method: 'PUT',
       headers: {
         'Authorization': getAuthHeader(token),
@@ -2352,7 +2380,7 @@ async function performSingleGitHubUpload(owner, repo, branch, token) {
         content: currentProcessedImage.base64,
         branch: branch
       })
-    });
+    }, 'uploading the image');
 
     if (!imageRes.ok) {
       const errData = await imageRes.json().catch(() => ({}));
@@ -2360,7 +2388,9 @@ async function performSingleGitHubUpload(owner, repo, branch, token) {
       if (imageRes.status === 401) {
         msg = 'Invalid GitHub Token (401 Unauthorized). Please check your token in Settings.';
       } else if (imageRes.status === 404) {
-        msg = `Repository "${owner}/${repo}" or branch "${branch}" not found (404).`;
+        msg = `GitHub could not access "${owner}/${repo}" on branch "${branch}" (404). Check the repository, branch, and token's repository access.`;
+      } else if (imageRes.status === 403 && /resource not accessible/i.test(msg)) {
+        msg += '. Give your token Contents: Read and write access to this repository.';
       } else if (imageRes.status === 422) {
         msg = `Upload rejected (422): ${errData.message || 'File payload too large or conflict'}`;
       }
@@ -2403,22 +2433,39 @@ async function performSingleGitHubUpload(owner, repo, branch, token) {
 }
 
 /**
- * Perform batch photo upload via GitHub REST API in one batch commit
+ * Keep progress in the open queue so retry can resume a partially uploaded batch.
  */
+function setBatchItemStatus(item, status) {
+  item.uploadStatus = status;
+  const card = batchItemsList?.querySelector(`[data-id="${CSS.escape(item.id)}"]`);
+  const label = card?.querySelector('.batch-upload-state');
+  if (label) label.textContent = status;
+}
+
 async function performBatchGitHubUpload(owner, repo, branch, token) {
   const total = batchQueue.length;
-  setUploadLoading(true, `Uploading 0/${total} photos to GitHub...`);
+  const target = JSON.stringify([owner.toLowerCase(), repo.toLowerCase(), branch]);
+  const publishLabel = document.getElementById('github-submit-text');
+  let activeItem;
+  if (batchItemsList) batchItemsList.inert = true;
+  setUploadLoading(true, 'Preparing batch upload...');
 
   try {
     // 1. Upload all image files sequentially
     for (let i = 0; i < total; i++) {
       const item = batchQueue[i];
+      if (item.uploadedTarget === target) {
+        setBatchItemStatus(item, 'Image uploaded · awaiting catalog');
+        continue;
+      }
+      activeItem = item;
+      setBatchItemStatus(item, 'Uploading image…');
       setUploadLoading(true, `Uploading photo ${i + 1}/${total}: "${item.title}"...`);
 
       const imagePath = `images/${item.filename}`;
       const imageApiUrl = `https://api.github.com/repos/${owner}/${repo}/contents/${imagePath}`;
 
-      const imageRes = await fetch(imageApiUrl, {
+      const imageRes = await fetchGitHubUpload(imageApiUrl, {
         method: 'PUT',
         headers: {
           'Authorization': getAuthHeader(token),
@@ -2430,7 +2477,7 @@ async function performBatchGitHubUpload(owner, repo, branch, token) {
           content: item.base64,
           branch: branch
         })
-      });
+      }, `uploading photo ${i + 1} of ${total}`);
 
       if (!imageRes.ok) {
         const errData = await imageRes.json().catch(() => ({}));
@@ -2438,10 +2485,15 @@ async function performBatchGitHubUpload(owner, repo, branch, token) {
         if (imageRes.status === 401) {
           msg = 'Invalid GitHub Token (401 Unauthorized). Check your token in Settings.';
         } else if (imageRes.status === 404) {
-          msg = `Repository "${owner}/${repo}" not found.`;
+          msg = `GitHub could not access "${owner}/${repo}" on branch "${branch}" (404). Check the repository, branch, and token's repository access.`;
+        } else if (imageRes.status === 403 && /resource not accessible/i.test(msg)) {
+          msg += '. Give your token Contents: Read and write access to this repository.';
         }
         throw new Error(`Failed uploading "${item.title}": ${msg}`);
       }
+      item.uploadedTarget = target;
+      setBatchItemStatus(item, 'Image uploaded · awaiting catalog');
+      activeItem = undefined;
     }
 
     // 2. Prepend all newly uploaded batch photos with automatic 409 conflict resolution
@@ -2482,9 +2534,13 @@ async function performBatchGitHubUpload(owner, repo, branch, token) {
 
   } catch (error) {
     console.error('Batch upload to GitHub failed:', error);
+    if (activeItem) setBatchItemStatus(activeItem, 'Upload failed · ready to retry');
+    if (publishLabel) publishLabel.textContent = 'Retry Batch Upload';
     setUploadLoading(false);
     showInlineFeedback(error.message, 'error');
     showToast(error.message, 'error');
+  } finally {
+    if (batchItemsList) batchItemsList.inert = false;
   }
 }
 
@@ -2967,7 +3023,6 @@ function setupDeletePhotoFlow() {
           (currentList) => currentList.filter(p => p.id !== photo.id && p.url !== photo.url),
           `Delete photo: "${photo.title || photo.id}"`
         );
-      }
 
         if (photo.url && photo.url.startsWith('images/')) {
           try {

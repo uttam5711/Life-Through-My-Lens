@@ -165,14 +165,14 @@
 
       <!-- Center: Efficient Navigation & Live Quick Search -->
       <nav class="menubar-nav" aria-label="Main Navigation">
-        <a href="#gallery-container" class="nav-item">
+        <button id="nav-gallery-btn" class="nav-item active" title="View Photo Gallery">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
           <span>Gallery</span>
-        </a>
-        <a href="#category-pills" class="nav-item">
+        </button>
+        <button id="nav-explore-btn" class="nav-item" title="Explore Categories & Filters">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"></line><line x1="8" y1="12" x2="21" y2="12"></line><line x1="8" y1="18" x2="21" y2="18"></line><line x1="3" y1="6" x2="3.01" y2="6"></line><line x1="3" y1="12" x2="3.01" y2="12"></line><line x1="3" y1="18" x2="3.01" y2="18"></line></svg>
           <span>Explore</span>
-        </a>
+        </button>
         <button id="nav-map-btn" class="nav-item" title="Open Interactive Real Map">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"></polygon><line x1="8" y1="2" x2="8" y2="18"></line><line x1="16" y1="6" x2="16" y2="22"></line></svg>
           <span>Real Map</span>
@@ -610,7 +610,7 @@
       </div>
 
       <!-- Main Form Wrapper -->
-      <form id="upload-form" class="upload-form-wrapper">
+      <form id="upload-form" class="upload-form-wrapper" novalidate>
         <div class="modal-body upload-modal-body">
           
           <!-- Inline Alert / Status Banner -->
@@ -670,7 +670,7 @@
             <!-- LEFT COLUMN: PHOTO DROPZONE & PREVIEW -->
             <div class="upload-media-column">
               <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Click to browse or drop photos">
-                <input type="file" id="file-input" accept="image/*,.heic,.heif,.HEIC,.HEIF,image/heic,image/heif,image/heic-sequence,image/heif-sequence" multiple class="file-input-hidden" aria-label="Choose photo file">
+                <input type="file" id="file-input" accept="image/*,.heic,.heif,.heics,.hif,image/heic,image/heif,image/heic-sequence,image/heif-sequence" multiple class="file-input-hidden" aria-label="Choose photo file">
                 
                 <div class="dropzone-empty" id="dropzone-empty">
                   <div class="dropzone-icon">
@@ -920,13 +920,13 @@
           <li>Log into your <strong>GitHub</strong> account in your browser.</li>
           <li>Click your profile picture in the top right &rarr; <strong>Settings</strong>.</li>
           <li>Scroll down on the left sidebar and click <strong>Developer Settings</strong> (at the bottom).</li>
-          <li>Click <strong>Personal access tokens</strong> &rarr; <strong>Tokens (classic)</strong>.</li>
-          <li>Click <strong>Generate new token</strong> &rarr; <strong>Generate new token (classic)</strong>.</li>
-          <li>Give it a Note (e.g. <code>Photo Gallery Uploader</code>), set Expiration to 90 days or No expiration, and check the <strong><code>repo</code></strong> checkbox (Full control of private repositories / code).</li>
-          <li>Click <strong>Generate token</strong> at the bottom. Copy the token (starts with <code>ghp_...</code>) and paste it into the Upload Studio!</li>
+          <li>Click <strong>Personal access tokens</strong> &rarr; <strong>Fine-grained tokens</strong> &rarr; <strong>Generate new token</strong>.</li>
+          <li>Name the token, set an expiration, and select the account that owns your gallery repository.</li>
+          <li>Under <strong>Only select repositories</strong>, select your gallery repository. Set <strong>Contents</strong> to <strong>Read and write</strong>.</li>
+          <li>Generate the token, copy it, and paste it into Upload Studio.</li>
         </ol>
         <div class="guide-note">
-          <strong>Privacy note:</strong> The token is saved only in your own computer/phone's browser <code>localStorage</code>. No external server ever sees or stores your token.
+          <strong>Privacy note:</strong> Upload Studio stores the token in this browser and sends it to GitHub to authenticate requests.
         </div>
       </div>
       <div class="modal-footer">
@@ -1374,11 +1374,9 @@
   </script>
 
   <!-- Scripts: Local decoders guarantee permanent offline/firewall-safe HEIC support with CDN fallback -->
-  <script src="js/vendor/heic-to.js"></script>
-  <script src="js/vendor/heic2any.min.js"></script>
-  <script type="module" src="js/gallery.js?v=20261027_conflict_retry"></script>
-  <script type="module" src="js/uploader.js?v=20261027_conflict_retry"></script>
-  <script type="module" src="js/cursor.js?v=20261027_conflict_retry"></script>
+  <script type="module" src="js/gallery.js?v=20261029_fix_syntax"></script>
+  <script type="module" src="js/uploader.js?v=20261207_queue"></script>
+  <script type="module" src="js/cursor.js?v=20261029_fix_syntax"></script>
 </body>
 </html>
 

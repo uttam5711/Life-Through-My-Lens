@@ -269,6 +269,10 @@ body {
   font-weight: 600;
   color: var(--text-muted);
   text-decoration: none;
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
   transition: all var(--transition-fast);
   white-space: nowrap;
 }
@@ -2989,6 +2993,34 @@ button:disabled,
 
 .toolbar-section {
   animation: toolbarReveal 0.85s cubic-bezier(0.16, 1, 0.3, 1) 0.25s both;
+}
+
+@media (max-width: 640px) {
+  .site-preloader {
+    display: none;
+  }
+
+  .toolbar-section {
+    position: static;
+    animation: none;
+  }
+
+  .controls-right > *,
+  .category-pills-wrapper {
+    min-width: 0;
+  }
+
+  .controls-right button,
+  .sort-selector select,
+  .search-box input,
+  .category-pills-wrapper .pill {
+    min-height: 44px;
+  }
+
+  .search-box input,
+  .sort-selector select {
+    font-size: 16px;
+  }
 }
 
 @keyframes toolbarReveal {
